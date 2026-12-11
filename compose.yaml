@@ -1,0 +1,74 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sovereign
+      POSTGRES_DB: sovereign
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set POSTGRES_PASSWORD}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sovereign -d sovereign"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [data]
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - cache:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [data]
+
+  api:
+    build: ./server
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: sovereign
+      PGDATABASE: sovereign
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      REDIS_URL: redis://redis:6379/0
+      APP_ORIGINS: ${APP_ORIGINS:-}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      AI_BUDGET_PER_TURN: ${AI_BUDGET_PER_TURN:-5}
+      AI_ROOM_BUDGET_PER_TURN: ${AI_ROOM_BUDGET_PER_TURN:-4}
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+    init: true
+    networks: [public, data]
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "${LISTEN_ADDRESS:-127.0.0.1}:${PORT:-8080}:8080"
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [public]
+
+networks:
+  public: {}
+  data: {internal: true}
+
+volumes:
+  database: {}
+  cache: {}
